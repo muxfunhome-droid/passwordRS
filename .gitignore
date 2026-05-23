@@ -1,0 +1,33 @@
+# --- Build Artifacts ---
+target/
+bins/
+*.exe
+*.so
+*.dll
+
+# --- Security & Secrets (CRITICAL) ---
+# Block all certificates and private keys
+certs/
+*.pem
+*.crt
+*.key
+*.csr
+*.ext
+*.p12
+*.pfx
+
+# Block local configuration files and tokens
+.env
+*.local
+.env.*
+pwd-client.toml
+
+# --- OS / Editor files ---
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*~
+
+# --- Rust specific ---
+Cargo.lock

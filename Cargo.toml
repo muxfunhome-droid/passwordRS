@@ -1,0 +1,6 @@
+[workspace]
+members = [
+    "password-server",
+    "password-cli",
+]
+resolver = "2"

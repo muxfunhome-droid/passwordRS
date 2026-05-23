@@ -1,0 +1,23 @@
+[package]
+name = "password-cli"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+tokio-rustls = "0.26"
+rustls = "0.23"
+rustls-pemfile = "2.1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+http-body-util = "0.1"
+hyper-util = { version = "0.1", features = ["tokio", "full"] }
+hyper = { version = "1.0", features = ["full"] }
+clap = { version = "4", features = ["derive"] }
+reqwest = { version = "0.12", features = ["rustls-tls", "json"] }
+toml = "0.8"
+aes-gcm = "0.10"
+argon2 = "0.5"
+rpassword = "7"
+hex = "0.4"
+rand = "0.8"
