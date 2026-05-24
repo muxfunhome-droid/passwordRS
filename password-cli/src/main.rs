@@ -2,8 +2,9 @@ use aes_gcm::{
     aead::{Aead, AeadCore, KeyInit},
     Aes256Gcm, Nonce,
 };
-use argon2::{password_hash::PasswordHasher, Argon2};
+use argon2::Argon2;
 use clap::{Parser, Subcommand};
+use rand::RngCore;
 use reqwest::{Certificate, Identity};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -76,24 +77,36 @@ impl Crypto {
         key
     }
 
-    fn encrypt(plaintext: &str, key: &[u8; 32]) -> Vec<u8> {
-        let cipher = Aes256Gcm::new(key.into());
-        let nonce_bytes = Aes256Gcm::generate_nonce(&mut rand::thread_rng());
+    fn encrypt(plaintext: &str, master_pw: &str) -> Vec<u8> {
+        let mut salt = [0u8; 16];
+        rand::thread_rng().fill_bytes(&mut salt);
+
+        let encryption_key = Self::derive_key(master_pw, &salt);
+        let cipher = Aes256Gcm::new_from_slice(&encryption_key).expect("Invalid key length");
+        let nonce = Aes256Gcm::generate_nonce(&mut rand::thread_rng());
+
         let ciphertext = cipher
-            .encrypt(&nonce_bytes, plaintext.as_bytes())
+            .encrypt(&nonce, plaintext.as_bytes())
             .expect("Encryption failed");
-        let mut result = nonce_bytes.to_vec();
+
+        let mut result = salt.to_vec();
+        result.extend_from_slice(&nonce);
         result.extend_from_slice(&ciphertext);
         result
     }
 
-    fn decrypt(blob: &[u8], key: &[u8; 32]) -> Result<String, Box<dyn std::error::Error>> {
-        if blob.len() < 12 {
-            return Err("Blob too short".into());
+    fn decrypt(blob: &[u8], master_pw: &str) -> Result<String, Box<dyn std::error::Error>> {
+        if blob.len() < 16 + 12 {
+            return Err("Blob too short: missing salt or nonce".into());
         }
-        let cipher = Aes256Gcm::new(key.into());
-        let (nonce_slice, ciphertext) = blob.split_at(12);
+
+        let (salt, rest) = blob.split_at(16);
+        let (nonce_slice, ciphertext) = rest.split_at(12);
+
+        let encryption_key = Self::derive_key(master_pw, salt);
+        let cipher = Aes256Gcm::new_from_slice(&encryption_key).expect("Invalid key length");
         let nonce = Nonce::from_slice(nonce_slice);
+
         let plaintext = cipher
             .decrypt(nonce, ciphertext)
             .map_err(|_| "Decryption failed")?;
@@ -188,9 +201,7 @@ async fn run_set(key: String) -> Result<(), Box<dyn std::error::Error>> {
     println!("Enter password to store for '{}':", key);
     let plaintext = read_line_secret()?;
 
-    let salt = b"password-manager-salt-2026";
-    let encryption_key = Crypto::derive_key(&master_pw, salt);
-    let encrypted_bytes = Crypto::encrypt(&plaintext, &encryption_key);
+    let encrypted_bytes = Crypto::encrypt(&plaintext, &master_pw);
     let encoded_blob = hex::encode(encrypted_bytes);
 
     let client = create_mtls_client(&config)?;
@@ -230,9 +241,7 @@ async fn run_get(key: String) -> Result<(), Box<dyn std::error::Error>> {
     if res.status().is_success() {
         let pass_res: PasswordResponse = res.json().await?;
         let encrypted_bytes = hex::decode(pass_res.encrypted_blob)?;
-        let salt = b"password-manager-salt-2026";
-        let encryption_key = Crypto::derive_key(&master_pw, salt);
-        let plaintext = Crypto::decrypt(&encrypted_bytes, &encryption_key)?;
+        let plaintext = Crypto::decrypt(&encrypted_bytes, &master_pw)?;
         println!("Decrypted password for {}: {}", key, plaintext);
     } else {
         println!("Retrieve failed: {}", res.status());
