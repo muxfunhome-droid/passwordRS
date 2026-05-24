@@ -47,6 +47,11 @@ struct LoginRequest {
     password: String,
 }
 #[derive(Serialize, Deserialize)]
+struct RegisterRequest {
+    user_id: String,
+    password: String,
+}
+#[derive(Serialize, Deserialize)]
 struct LoginResponse {
     token: String,
 }
@@ -107,6 +112,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Commands {
     Init,
+    Register,
     Login,
     Set { key: String },
     Get { key: String },
@@ -124,6 +130,29 @@ async fn run_init() -> Result<(), Box<dyn std::error::Error>> {
     config.key_path = read_line()?;
     config.save()?;
     println!("Configuration saved to {}", Config::get_path().display());
+    Ok(())
+}
+
+async fn run_register() -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::load()?;
+    println!("Choose a username:");
+    let user_id = read_line()?;
+    println!("Choose a password:");
+    let password = read_line_secret()?;
+
+    let client = create_mtls_client(&config)?;
+    let res = client
+        .post(format!("{}/api/auth/register", config.server_url))
+        .json(&RegisterRequest { user_id, password })
+        .send()
+        .await?;
+
+    if res.status() == reqwest::StatusCode::CREATED {
+        println!("Registration successful! You can now login.");
+    } else {
+        let err = res.text().await?;
+        println!("Registration failed: {}", err);
+    }
     Ok(())
 }
 
@@ -239,6 +268,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     match cli.command {
         Commands::Init => run_init().await?,
+        Commands::Register => run_register().await?,
         Commands::Login => run_login().await?,
         Commands::Set { key } => run_set(key).await?,
         Commands::Get { key } => run_get(key).await?,

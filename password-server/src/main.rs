@@ -29,6 +29,11 @@ struct AppState {
 }
 
 #[derive(Deserialize)]
+struct RegisterRequest {
+    user_id: String,
+    password: String,
+}
+#[derive(Deserialize)]
 struct LoginRequest {
     user_id: String,
     password: String,
@@ -83,22 +88,66 @@ where
     }
 }
 
+async fn register(
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<RegisterRequest>,
+) -> Result<StatusCode, (StatusCode, Json<serde_json::Value>)> {
+    info!("Registration attempt for user: {}", payload.user_id);
+
+    let password_hash = AuthManager::hash_password(&payload.password).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+    })?;
+
+    state
+        .storage
+        .create_user(&payload.user_id, &password_hash)
+        .await
+        .map_err(|e| match e {
+            storage::StorageError::UserAlreadyExists(u) => (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({ "error": format!("User {} already exists", u) })),
+            ),
+            _ => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e.to_string() })),
+            ),
+        })?;
+
+    info!("User {} registered successfully", payload.user_id);
+    Ok(StatusCode::CREATED)
+}
+
 async fn login(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>, (StatusCode, Json<serde_json::Value>)> {
-    let mock_hash = AuthManager::hash_password("password123").unwrap();
-    if payload.user_id == "admin"
-        && AuthManager::verify_password(&payload.password, &mock_hash).is_ok()
-    {
+    info!("Login attempt for user: {}", payload.user_id);
+
+    let stored_hash = state
+        .storage
+        .get_user_hash(&payload.user_id)
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(serde_json::json!({ "error": "Invalid credentials" })),
+            )
+        })?;
+
+    if AuthManager::verify_password(&payload.password, &stored_hash).unwrap_or(false) {
         let token = AuthManager::create_jwt(&payload.user_id, &state.jwt_secret).map_err(|_| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"error": "Auth failed"})),
+                Json(serde_json::json!({"error": "Auth failedT"})),
             )
         })?;
+        info!("User {} authenticated successfully", payload.user_id);
         Ok(Json(LoginResponse { token }))
     } else {
+        warn!("Invalid password for user: {}", payload.user_id);
         Err((
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({ "error": "Invalid credentials" })),
@@ -193,6 +242,7 @@ async fn main() {
     });
 
     let app = Router::new()
+        .route("/api/auth/register", post(register))
         .route("/api/auth/login", post(login))
         .route("/api/passwords/store", post(store_password))
         .route("/api/passwords/retrieve", get(retrieve_password))
