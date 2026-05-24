@@ -2,7 +2,7 @@ use aes_gcm::{
     aead::{Aead, AeadCore, KeyInit},
     Aes256Gcm, Nonce,
 };
-use argon2::Argon2;
+use argon2::{password_hash::PasswordHasher, Argon2};
 use clap::{Parser, Subcommand};
 use rand::RngCore;
 use reqwest::{Certificate, Identity};
@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{self};
 use std::path::PathBuf;
+use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Serialize, Deserialize, Debug, Default)]
 struct Config {
@@ -68,13 +69,13 @@ struct PasswordResponse {
 
 struct Crypto;
 impl Crypto {
-    fn derive_key(password: &str, salt: &[u8]) -> [u8; 32] {
+    fn derive_key(password: &str, salt: &[u8]) -> Zeroizing<[u8; 32]> {
         let mut key = [0u8; 32];
         let argon2 = Argon2::default();
         argon2
             .hash_password_into(password.as_bytes(), salt, &mut key)
             .expect("KDF failed");
-        key
+        Zeroizing::new(key)
     }
 
     fn encrypt(plaintext: &str, master_pw: &str) -> Vec<u8> {
@@ -82,7 +83,8 @@ impl Crypto {
         rand::thread_rng().fill_bytes(&mut salt);
 
         let encryption_key = Self::derive_key(master_pw, &salt);
-        let cipher = Aes256Gcm::new_from_slice(&encryption_key).expect("Invalid key length");
+        let cipher =
+            Aes256Gcm::new_from_slice(encryption_key.as_ref()).expect("Invalid key length");
         let nonce = Aes256Gcm::generate_nonce(&mut rand::thread_rng());
 
         let ciphertext = cipher
@@ -104,7 +106,8 @@ impl Crypto {
         let (nonce_slice, ciphertext) = rest.split_at(12);
 
         let encryption_key = Self::derive_key(master_pw, salt);
-        let cipher = Aes256Gcm::new_from_slice(&encryption_key).expect("Invalid key length");
+        let cipher =
+            Aes256Gcm::new_from_slice(encryption_key.as_ref()).expect("Invalid key length");
         let nonce = Nonce::from_slice(nonce_slice);
 
         let plaintext = cipher
